@@ -461,7 +461,7 @@ public partial class MainWindow : Window
     void PushVolume() =>
         card?.SetVolumeFeature(settings.SpotifyVolume, vol?.State ?? VolumeState.Off, spotifyInstall, vol?.Volume ?? -1);
 
-    void PushQueue() => card?.SetQueue(vol?.Previous, vol?.Next ?? []);
+    void PushQueue() => card?.SetQueue(vol?.Previous, vol?.Next ?? [], vol?.QueueError);
 
     void SetSpotifyVolumeEnabled(bool on)
     {
@@ -502,7 +502,7 @@ public partial class MainWindow : Window
         c.QueueMove += (t, anchor, before) => vol?.Move(t, anchor, before);
         c.QueueRemove += t => vol?.Remove(t);
         c.SetVolumeFeature(settings.SpotifyVolume, vol?.State ?? VolumeState.Off, spotifyInstall, vol?.Volume ?? -1);
-        c.SetQueue(vol?.Previous, vol?.Next ?? []);
+        c.SetQueue(vol?.Previous, vol?.Next ?? [], vol?.QueueError);
         // once hidden, throw the window away a bit later and hand its memory back to Windows
         c.Collapsed += () =>
         {

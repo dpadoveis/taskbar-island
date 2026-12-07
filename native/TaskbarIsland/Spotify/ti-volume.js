@@ -8,7 +8,9 @@
   if (window.__taskbarIslandVolume) return;
   window.__taskbarIslandVolume = true;
 
-  var PORT = 47853, MAX_NEXT = 5;
+  // VERSION lets the widget tell when Spotify still runs an older copy of this script (Spotify only loads a
+  // new one after it is reopened)
+  var PORT = 47853, MAX_NEXT = 5, VERSION = 2;
   var ws = null, last = -1, lastQueue = "";
 
   // ---------- volume ----------
@@ -45,13 +47,32 @@
 
   // ---------- queue ----------
   // Spotify's player object (getQueue / getState / skipTo) lives in its React tree; found once, then reused.
-  var player = null, lastSearch = 0;
+  var player = null, lastSearch = 0, searches = 0, reported = false;
   function isPlayer(o) { return o && typeof o === "object" && typeof o.getQueue === "function" && typeof o.skipTo === "function"; }
+  function isPlatform(o) { return o && typeof o === "object" && typeof o.getPlayerAPI === "function"; }
+
+  // looks a couple of levels into a props / hook value for the player (or the platform that hands it out)
+  function probe(o, depth) {
+    if (!o || typeof o !== "object" || depth > 2) return null;
+    if (isPlayer(o)) return o;
+    if (isPlatform(o)) { try { var api = o.getPlayerAPI(); if (isPlayer(api)) return api; } catch (_) { } }
+    var n = 0;
+    for (var k in o) {
+      if (++n > 60) break;
+      var v;
+      try { v = o[k]; } catch (_) { continue; }
+      if (v && typeof v === "object" && v !== o) { var r = probe(v, depth + 1); if (r) return r; }
+    }
+    return null;
+  }
   function findPlayer() {
     if (player) return player;
     var now = Date.now();
     if (now - lastSearch < 5000) return null;
     lastSearch = now;
+    searches++;
+    if (window.Spicetify && window.Spicetify.Player && isPlayer(window.Spicetify.Platform && window.Spicetify.Platform.PlayerAPI))
+      return (player = window.Spicetify.Platform.PlayerAPI);
     var key = null, el = null, all = document.querySelectorAll("body, body *");
     for (var i = 0; i < all.length && !key; i++) {
       var ks = Object.keys(all[i]);
@@ -64,11 +85,13 @@
       if (!f) continue;
       var p = f.memoizedProps;
       if (p && isPlayer(p.playerAPI)) { player = p.playerAPI; break; }
+      if (p && typeof p === "object") player = probe(p, 0);
+      if (player) break;
       var s = f.memoizedState, n = 0;
-      while (s && n < 20) {
-        var d = s.memoizedState && s.memoizedState.deps;
-        if (d) for (var k = 0; k < d.length; k++) if (isPlayer(d[k])) { player = d[k]; break; }
-        if (player) break;
+      while (s && n < 20 && !player) {
+        var ms = s.memoizedState;
+        if (ms && ms.deps) for (var k = 0; k < ms.deps.length && !player; k++) player = probe(ms.deps[k], 1);
+        if (!player && ms && typeof ms === "object") player = probe(ms, 1);
         s = s.next; n++;
       }
       if (player) break;
@@ -105,10 +128,15 @@
   function sendQueue(force) {
     if (!ws || ws.readyState !== 1) return;
     var p = findPlayer();
-    if (!p) return;
+    if (!p) {
+      // tell the widget once that this Spotify version hides its queue (it shows a note instead of an empty list)
+      if (searches >= 6 && !reported) { reported = true; ws.send(JSON.stringify({ qerr: "noplayer", ua: navigator.userAgent })); }
+      return;
+    }
     Promise.all([p.getQueue(), Promise.resolve(p.getState ? p.getState() : null)]).then(function (r) {
       var q = r[0] || {}, st = r[1] || {}, next = [], seen = {};
       var list = (q.queued || []).concat(q.nextUp || []);
+      if (!list.length && st.nextItems) list = st.nextItems; // fallback: the player's own "next" list
       for (var i = 0; i < list.length && next.length < MAX_NEXT; i++) {
         var b = brief(list[i]);
         if (!b || seen[b.id + b.u]) continue;
@@ -120,7 +148,9 @@
       if (!force && msg === lastQueue) return;
       lastQueue = msg;
       if (ws && ws.readyState === 1) ws.send(msg);
-    }).catch(function () { });
+    }).catch(function (e) {
+      if (!reported && ws && ws.readyState === 1) { reported = true; ws.send(JSON.stringify({ qerr: "error: " + (e && e.message || e), ua: navigator.userAgent })); }
+    });
   }
 
   function skipTo(m) {
@@ -157,7 +187,7 @@
   function connect() {
     try {
       ws = new WebSocket("ws://127.0.0.1:" + PORT + "/spotify-volume");
-      ws.onopen = function () { sendVolume(true); lastQueue = ""; sendQueue(true); };
+      ws.onopen = function () { ws.send(JSON.stringify({ hello: VERSION })); sendVolume(true); lastQueue = ""; sendQueue(true); };
       ws.onmessage = function (e) {
         try {
           var m = JSON.parse(e.data);

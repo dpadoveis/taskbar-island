@@ -209,10 +209,10 @@
             <Ellipse x:Name="VolKnob" Width="12" Height="12" Fill="White" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0" IsHitTestVisible="False"/>
           </Grid>
         </Grid>
-        <StackPanel x:Name="VolHint" Orientation="Horizontal" Margin="0,10,0,0" HorizontalAlignment="Center" Visibility="Collapsed">
-          <TextBlock x:Name="VolHintText" FontSize="11.5" Foreground="#99FFFFFF" VerticalAlignment="Center"/>
-          <TextBlock x:Name="VolHintLink" FontSize="11.5" FontWeight="SemiBold" Margin="6,0,0,0" Cursor="Hand" VerticalAlignment="Center"/>
-        </StackPanel>
+        <!-- one wrapping line: hint + "Reopen now" link (wraps instead of being cut when the hint is long) -->
+        <TextBlock x:Name="VolHint" Margin="0,10,0,0" FontSize="11.5" TextWrapping="Wrap" TextAlignment="Center" LineHeight="16" Visibility="Collapsed">
+          <Run x:Name="VolHintText" Foreground="#99FFFFFF"/><Run Text="  "/><Run x:Name="VolHintLink" FontWeight="SemiBold" Cursor="Hand"/>
+        </TextBlock>
       </StackPanel>
 
       <!-- "next / previous" preview bubble shown while hovering ⏭ / ⏮ (positioned from code) -->

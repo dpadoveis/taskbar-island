@@ -43,6 +43,8 @@ public static class S
     public static string VolNotInstalled => Pt ? "Spotify para computador não encontrado." : "Spotify desktop app not found.";
     public static string VolWaiting => Pt ? "Reabra o Spotify para ativar os recursos extras." : "Reopen Spotify to enable the extras.";
     public static string VolFailed => Pt ? "Não deu para ativar os recursos extras agora." : "Couldn't enable the extras right now.";
+    public static string VolOutdated => Pt ? "Reabra o Spotify para ativar a fila e a prévia." : "Reopen Spotify to enable the queue and preview.";
+    public static string QueueUnavailable => Pt ? "Não deu para ler a fila nesta versão do Spotify." : "Couldn't read the queue in this Spotify version.";
     public static string VolRestart => Pt ? "Reabrir agora" : "Reopen now";
     public static string Volume => Pt ? "Volume" : "Volume";
     public static string Mute => Pt ? "Silenciar" : "Mute";

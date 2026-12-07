@@ -21,6 +21,7 @@ public enum VolumeState
     Store,          // Microsoft Store Spotify: its files are sealed, the bridge can't be added
     Waiting,        // bridge added, waiting for Spotify to (re)open with it
     Connected,      // Spotify's volume is live in the card
+    Outdated,       // live, but Spotify still runs an older script (no queue yet): reopen Spotify
     Failed,         // couldn't patch / port busy
 }
 
@@ -43,6 +44,9 @@ public sealed class SpotifyVolume : IDisposable
     public event Action? QueueChanged;     // up next / previous changed (background thread)
     public QueueTrack? Previous { get; private set; }
     public IReadOnlyList<QueueTrack> Next { get; private set; } = [];
+    /// <summary>Set when this Spotify version doesn't expose its queue (the card shows a note).</summary>
+    public string? QueueError { get; private set; }
+    const int ScriptVersion = 2; // must match VERSION in Spotify/ti-volume.js
 
     TcpListener? listener;
     NetworkStream? client;
@@ -260,7 +264,7 @@ public sealed class SpotifyVolume : IDisposable
                 if (!Handshake(s)) return;
                 try { client?.Close(); } catch { }
                 client = s;
-                Set(VolumeState.Connected);
+                bool greeted = false;
                 while (!ct.IsCancellationRequested)
                 {
                     var (op, payload) = ReadFrame(s);
@@ -268,6 +272,21 @@ public sealed class SpotifyVolume : IDisposable
                     if (op == 9) { WriteFrame(s, 10, payload); continue; } // ping → pong
                     if (op != 1) continue;
                     using var doc = JsonDocument.Parse(payload);
+                    if (!greeted)
+                    {
+                        // the current script says hello first; an older copy (Spotify not reopened yet) jumps straight to the volume
+                        greeted = true;
+                        bool current = doc.RootElement.TryGetProperty("hello", out var h) && h.TryGetInt32(out int ver) && ver >= ScriptVersion;
+                        Set(current ? VolumeState.Connected : VolumeState.Outdated);
+                        if (!current) Recheck(); // make sure the new script is in the package for the next start
+                    }
+                    if (doc.RootElement.TryGetProperty("qerr", out var qe))
+                    {
+                        QueueError = qe.GetString() ?? "unknown";
+                        var ua = doc.RootElement.TryGetProperty("ua", out var u) ? u.GetString() : "";
+                        App.Log(new InvalidOperationException($"Spotify queue unavailable ({QueueError}); {ua}"));
+                        QueueChanged?.Invoke();
+                    }
                     if (doc.RootElement.TryGetProperty("v", out var v) && v.TryGetDouble(out double vol))
                     {
                         Volume = Math.Clamp(vol, 0, 1);
@@ -278,6 +297,7 @@ public sealed class SpotifyVolume : IDisposable
                         Previous = q.TryGetProperty("prev", out var pv) ? Track(pv) : null;
                         Next = q.TryGetProperty("next", out var nx) && nx.ValueKind == JsonValueKind.Array
                             ? nx.EnumerateArray().Select(Track).OfType<QueueTrack>().ToList() : [];
+                        QueueError = null;
                         QueueChanged?.Invoke();
                     }
                 }
@@ -289,7 +309,7 @@ public sealed class SpotifyVolume : IDisposable
                 {
                     client = null;
                     Volume = -1;
-                    Previous = null; Next = [];
+                    Previous = null; Next = []; QueueError = null;
                     QueueChanged?.Invoke();
                     if (!ct.IsCancellationRequested) Set(VolumeState.Waiting);
                 }

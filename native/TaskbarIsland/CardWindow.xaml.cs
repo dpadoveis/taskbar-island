@@ -199,9 +199,9 @@ public partial class CardWindow : Window
         var noteVis = note != null ? Visibility.Visible : Visibility.Collapsed;
 
         // main area: the slider when live, a "reopen Spotify" hint while waiting
-        bool live = on && volState == VolumeState.Connected && volume >= 0;
-        bool waiting = on && volState is VolumeState.Waiting or VolumeState.Failed;
-        VolHintText.Text = volState == VolumeState.Failed ? S.VolFailed : S.VolWaiting;
+        bool live = on && volState is VolumeState.Connected or VolumeState.Outdated && volume >= 0;
+        bool waiting = on && volState is VolumeState.Waiting or VolumeState.Failed or VolumeState.Outdated;
+        VolHintText.Text = volState switch { VolumeState.Failed => S.VolFailed, VolumeState.Outdated => S.VolOutdated, _ => S.VolWaiting };
         var areaVis = live ? Visibility.Visible : Visibility.Collapsed;
         var hintVis = waiting ? Visibility.Visible : Visibility.Collapsed;
 
@@ -316,9 +316,10 @@ public partial class CardWindow : Window
     static readonly SolidColorBrush RowLifted = new(Color.FromArgb(0xFF, 0x26, 0x26, 0x26));
 
     /// <summary>Spotify's previous track and what plays next (from the extras bridge).</summary>
-    public void SetQueue(QueueTrack? prev, IReadOnlyList<QueueTrack> next)
+    public void SetQueue(QueueTrack? prev, IReadOnlyList<QueueTrack> next, string? error = null)
     {
         prevTrack = prev;
+        QueueEmpty.Text = error != null ? S.QueueUnavailable : S.QueueEmpty;
         if (queueDragging) { pendingQueue = next.ToList(); return; } // never shuffle rows under the user's cursor
         nextTracks = next.ToList();
         if (ApplyQueueLook() && settingsHeight > 0) Remeasure();
@@ -378,8 +379,9 @@ public partial class CardWindow : Window
         PrevButton.ToolTip = extrasLive ? null : S.Prev;
         NextButton.ToolTip = extrasLive ? null : S.Next;
 
+        QueueEmpty.Visibility = nextTracks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         string key = string.Join("|", nextTracks.Select(t => t.Uid + t.Uri));
-        if (key == queueKey) return false;
+        if (key == queueKey && QueueList.Children.Count == nextTracks.Count) return false;
         int before = QueueList.Children.Count;
         queueKey = key;
         QueueList.Children.Clear();
