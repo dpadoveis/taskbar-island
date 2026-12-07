@@ -66,6 +66,7 @@
 
     <!-- Spotify-style play/pause: dark glyph in a white circle, grows a touch on hover -->
     <Style x:Key="PlayButton" TargetType="Button">
+      <Setter Property="Background" Value="White"/>
       <Setter Property="Width" Value="40"/>
       <Setter Property="Height" Value="40"/>
       <Setter Property="Focusable" Value="False"/>
@@ -74,7 +75,7 @@
           <ControlTemplate TargetType="Button">
             <Grid x:Name="root" RenderTransformOrigin="0.5,0.5">
               <Grid.RenderTransform><ScaleTransform x:Name="sc" ScaleX="1" ScaleY="1"/></Grid.RenderTransform>
-              <Ellipse Fill="White"/>
+              <Ellipse Fill="{TemplateBinding Background}"/>
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Grid>
             <ControlTemplate.Triggers>

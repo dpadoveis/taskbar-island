@@ -24,17 +24,25 @@ public static class S
         ? ["Rosa", "Azul", "Verde", "Roxo", "Laranja", "Branco"]
         : ["Pink", "Blue", "Green", "Purple", "Orange", "White"];
     public static string OpenSpotify => Pt ? "Abrir o Spotify" : "Open Spotify";
-    public static string SpotifyVolume => Pt ? "Volume do Spotify" : "Spotify volume";
+    public static string SpotifyVolume => Pt ? "Recursos extras do Spotify" : "Spotify extras";
+    public static string SpotifyExtrasSub => Pt ? "Volume, prévia da próxima e fila de músicas" : "Volume, up-next preview and play queue";
     public static string SpotifyVolumeTip => Pt
-        ? "Recurso em teste (beta). Adiciona um pequeno ajuste ao app do Spotify para controlar o volume pelo card. Desligar remove o ajuste."
-        : "Experimental (beta). Adds a small tweak to the Spotify app so the card can control its volume. Switching off removes it.";
+        ? "Recurso em teste (beta). Adiciona um pequeno ajuste ao app do Spotify para o card controlar o volume, mostrar a próxima música e a fila. Desligar remove o ajuste."
+        : "Experimental (beta). Adds a small tweak to the Spotify app so the card can control the volume and show what's next and the queue. Switching off removes it.";
+    public static string QueueTip => Pt ? "Fila" : "Queue";
+    public static string RemoveFromQueue => Pt ? "Tirar da fila" : "Remove from queue";
+    public static string UpNext => Pt ? "A seguir" : "Up next";
+    public static string QueueEmpty => Pt ? "Nada na fila." : "Nothing queued.";
+    public static string PreviewNext => Pt ? "Próxima" : "Next";
+    public static string PreviewPrev => Pt ? "Anterior" : "Previous";
+    public static string PreviewRestart => Pt ? "Volta ao início" : "Back to the start";
     public static string VolStore => Pt
-        ? "Indisponível: seu Spotify foi instalado pela Microsoft Store, que não permite esse ajuste. Para usar o volume (e ter a melhor experiência), instale o Spotify pelo site."
-        : "Unavailable: your Spotify came from the Microsoft Store, which doesn't allow this tweak. To get the volume (and the best experience), install Spotify from its website.";
+        ? "Indisponível: seu Spotify foi instalado pela Microsoft Store, que não permite esse ajuste. Para usar esses recursos (e ter a melhor experiência), instale o Spotify pelo site."
+        : "Unavailable: your Spotify came from the Microsoft Store, which doesn't allow this tweak. To get these extras (and the best experience), install Spotify from its website.";
     public static string VolStoreLink => Pt ? "Baixar no site do Spotify ↗" : "Download from Spotify's website ↗";
     public static string VolNotInstalled => Pt ? "Spotify para computador não encontrado." : "Spotify desktop app not found.";
-    public static string VolWaiting => Pt ? "Reabra o Spotify para ativar o volume." : "Reopen Spotify to enable the volume.";
-    public static string VolFailed => Pt ? "Não deu para ativar o volume agora." : "Couldn't enable the volume right now.";
+    public static string VolWaiting => Pt ? "Reabra o Spotify para ativar os recursos extras." : "Reopen Spotify to enable the extras.";
+    public static string VolFailed => Pt ? "Não deu para ativar os recursos extras agora." : "Couldn't enable the extras right now.";
     public static string VolRestart => Pt ? "Reabrir agora" : "Reopen now";
     public static string Volume => Pt ? "Volume" : "Volume";
     public static string Mute => Pt ? "Silenciar" : "Mute";
@@ -62,6 +70,15 @@ public static class S
         ? $"Não consegui instalar/atualizar o Taskbar Island.\n\nFeche o widget (botão direito → Sair) e tente de novo.\n\nDetalhe: {why}"
         : $"Couldn't install/update Taskbar Island.\n\nQuit the widget (right-click → Quit) and try again.\n\nDetails: {why}";
     public static string Quit => Pt ? "Sair" : "Quit";
+    public static string UpdateTo(string v) => Pt ? $"Atualizar para a versão {v}" : $"Update to version {v}";
+    public static string UpdateAvailable(string v) => Pt ? $"Versão {v} disponível" : $"Version {v} available";
+    public static string UpdateNow => Pt ? "Atualizar" : "Update";
+    public static string UpdateBusy => Pt ? "Baixando…" : "Downloading…";
+    public static string UpdateMenuBusy => Pt ? "Baixando a atualização…" : "Downloading the update…";
+    public static string UpdateDotTip => Pt ? "Configurações · atualização disponível" : "Settings · update available";
+    public static string UpdateFailed2 => Pt
+        ? "Não deu para atualizar agora. Confira a internet e tente de novo mais tarde (ou baixe a versão nova pelo GitHub)."
+        : "Couldn't update right now. Check your internet and try again later (or download the new version from GitHub).";
 
     public static string GamesFileHeader => Pt
         ? "# Um .exe por linha. Com um destes aberto na frente, o widget some e libera a memória.\n" +

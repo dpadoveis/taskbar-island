@@ -30,6 +30,16 @@
         <!-- settings: hidden until the gear is clicked; height springs open, card grows upwards -->
         <Border x:Name="SettingsPanel" Height="0" Opacity="0" ClipToBounds="True">
           <StackPanel x:Name="SettingsContent" Margin="0,22,0,0">
+            <!-- new version: one line + "Update" (only when GitHub has a newer release) -->
+            <Grid x:Name="UpdateRow" Margin="0,0,0,12" Visibility="Collapsed">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="UpdateIcon" Text="&#xE896;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Width="18"/>
+                <TextBlock x:Name="UpdateLabel" FontSize="12.5" Foreground="#E6FFFFFF" Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <Border x:Name="UpdateButton" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="10,3,10,4" CornerRadius="10" Cursor="Hand">
+                <TextBlock x:Name="UpdateButtonText" FontSize="11.5" FontWeight="SemiBold" Foreground="#FF0B0B0B"/>
+              </Border>
+            </Grid>
             <Grid x:Name="GameRow" Background="#01000000" Cursor="Hand">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="&#xE7FC;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="#B3FFFFFF" VerticalAlignment="Center" Width="18"/>
@@ -65,6 +75,7 @@
                 </Ellipse>
               </Border>
             </Grid>
+            <TextBlock x:Name="VolSub" Margin="26,4,0,0" FontSize="11.5" Foreground="#80FFFFFF" TextWrapping="Wrap"/>
             <StackPanel x:Name="VolNote" Margin="26,6,0,0" Visibility="Collapsed">
               <TextBlock x:Name="VolNoteText" FontSize="11.5" Foreground="#99FFFFFF" TextWrapping="Wrap" LineHeight="15"/>
               <TextBlock x:Name="VolNoteLink" FontSize="11.5" FontWeight="SemiBold" Margin="0,4,0,0" Cursor="Hand" HorizontalAlignment="Left"/>
@@ -93,7 +104,41 @@
             <Rectangle x:Name="Eq3" Width="3.5" Height="18" RadiusX="1.75" RadiusY="1.75" Margin="0,0,2.5,0" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><Rectangle.RenderTransform><ScaleTransform ScaleY="0.28"/></Rectangle.RenderTransform></Rectangle>
             <Rectangle x:Name="Eq4" Width="3.5" Height="18" RadiusX="1.75" RadiusY="1.75" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><Rectangle.RenderTransform><ScaleTransform ScaleY="0.28"/></Rectangle.RenderTransform></Rectangle>
           </StackPanel>
+          <!-- queue button: takes the equalizer's place while the Spotify extras are live -->
+          <Button x:Name="QueueButton" Grid.Column="2" Width="34" Height="34" VerticalAlignment="Center" Margin="0,0,-4,0"
+                  Focusable="False" Cursor="Hand" Click="OnQueueButton" Visibility="Collapsed" Foreground="#B3FFFFFF">
+            <Button.Template>
+              <ControlTemplate TargetType="Button">
+                <Border x:Name="QueueBg" CornerRadius="17" Background="{TemplateBinding Background}" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform><ScaleTransform x:Name="QueueScale"/></Border.RenderTransform>
+                  <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsPressed" Value="True">
+                    <Setter TargetName="QueueBg" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.92" ScaleY="0.92"/></Setter.Value></Setter>
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Button.Template>
+            <Viewbox Width="19" Height="19">
+              <Path Width="24" Height="24" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="M11,17 A3,3 0 1 0 17,17 A3,3 0 1 0 11,17 M17,17 L17,4 L21,4 M13,5 L3,5 M3,9 L13,9 M9,13 L3,13"/>
+            </Viewbox>
+          </Button>
         </Grid>
+
+        <!-- Spotify queue ("up next"): springs open between the header and the seek bar; click a track to jump to
+             it, drag it up / down to reorder -->
+        <!-- the clip area reaches 10px past the content on both sides, so the rows' hover background isn't cut -->
+        <Border x:Name="QueueHost" Height="0" Opacity="0" ClipToBounds="True" Margin="-10,0,-10,0">
+          <StackPanel x:Name="QueueContent" Margin="10,14,10,0">
+            <TextBlock x:Name="QueueHeader" FontSize="11.5" Foreground="#8CFFFFFF" Margin="2,0,0,6"/>
+            <Grid x:Name="QueueList"/>
+            <TextBlock x:Name="QueueEmpty" FontSize="11.5" Foreground="#80FFFFFF" Margin="2,2,0,4" Visibility="Collapsed"/>
+            <Border Height="1" Background="#14FFFFFF" Margin="0,8,0,0"/>
+          </StackPanel>
+        </Border>
 
         <!-- seek bar: 16px tall hit area around a 4px track; click or drag to jump; knob shows on hover -->
         <Grid x:Name="SeekArea" Height="16" Margin="0,16,0,0" Background="#01000000" Cursor="Hand">
@@ -170,13 +215,32 @@
         </StackPanel>
       </StackPanel>
 
+      <!-- "next / previous" preview bubble shown while hovering ⏭ / ⏮ (positioned from code) -->
+      <Canvas IsHitTestVisible="False">
+        <Border x:Name="Preview" Opacity="0" Padding="8,7,12,7" CornerRadius="10" Background="#FF1C1C1C"
+                BorderBrush="#26FFFFFF" BorderThickness="1" MaxWidth="230">
+          <StackPanel Orientation="Horizontal">
+            <Border x:Name="PreviewCover" Width="34" Height="34" CornerRadius="6" Background="#2A2A2A"/>
+            <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
+              <TextBlock x:Name="PreviewLabel" FontSize="10.5" FontWeight="SemiBold"/>
+              <TextBlock x:Name="PreviewTitle" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="165" FontFamily="{StaticResource SpotifyFont}"/>
+              <TextBlock x:Name="PreviewArtist" FontSize="11" Foreground="#A6FFFFFF" TextTrimming="CharacterEllipsis" MaxWidth="165" FontFamily="{StaticResource SpotifyFont}"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Canvas>
+
       <!-- gear (top-right corner): shows / hides the settings -->
       <Button x:Name="GearButton" Style="{StaticResource CtlButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
               Margin="0,-12,-12,0" Click="OnGear">
-        <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="13" RenderTransformOrigin="0.5,0.5"
-                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
-          <TextBlock.RenderTransform><RotateTransform x:Name="GearSpin"/></TextBlock.RenderTransform>
-        </TextBlock>
+        <Grid>
+          <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="13" RenderTransformOrigin="0.5,0.5"
+                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+            <TextBlock.RenderTransform><RotateTransform x:Name="GearSpin"/></TextBlock.RenderTransform>
+          </TextBlock>
+          <!-- update available: small dot on the gear -->
+          <Ellipse x:Name="UpdateDot" Width="6" Height="6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-4,0" Visibility="Collapsed"/>
+        </Grid>
       </Button>
       </Grid>
     </Border>

@@ -100,6 +100,8 @@ public partial class MainWindow : Window
         spotify = new SpotifySource(m => Dispatcher.BeginInvoke(() => OnMedia(m)));
         spotify.Start(cts.Token);
         if (settings.SpotifyVolume) StartVolume();
+        updater.Changed += () => Dispatcher.BeginInvoke(PushUpdate);
+        updater.Start(cts.Token);
 
         FirstRun();
         ApplyTheme(Win32.TaskbarIsLight());
@@ -382,7 +384,8 @@ public partial class MainWindow : Window
         // card: opens after a short dwell on the island, closes shortly after leaving island + card
         if (mode != Mode.Closed && media != null && !CardOpen && hoverIsland && (DateTime.Now - hoverStarted).TotalMilliseconds > 350)
             OpenCard();
-        else if (CardOpen && !card!.IsSeeking && !hoverIsland && !hoverCard && (DateTime.Now - hoverEnded).TotalMilliseconds > 300)
+        else if (CardOpen && !card!.IsSeeking && !hoverIsland && !hoverCard && (DateTime.Now - hoverEnded).TotalMilliseconds > 300
+                 && DateTime.Now > card.HoldOpenUntil) // just closed the queue / settings: give the cursor time to come back
         {
             card?.Collapse();
             UpdateMode();
@@ -451,11 +454,14 @@ public partial class MainWindow : Window
         if (vol != null) return;
         vol = new SpotifyVolume();
         vol.Changed += () => Dispatcher.BeginInvoke(PushVolume);
+        vol.QueueChanged += () => Dispatcher.BeginInvoke(PushQueue);
         vol.Start();
     }
 
     void PushVolume() =>
         card?.SetVolumeFeature(settings.SpotifyVolume, vol?.State ?? VolumeState.Off, spotifyInstall, vol?.Volume ?? -1);
+
+    void PushQueue() => card?.SetQueue(vol?.Previous, vol?.Next ?? []);
 
     void SetSpotifyVolumeEnabled(bool on)
     {
@@ -468,6 +474,7 @@ public partial class MainWindow : Window
             Task.Run(() => { try { SpotifyVolume.Unpatch(); } catch { } }); // Spotify goes back to its original files
         }
         PushVolume();
+        PushQueue();
     }
 
     void EnsureCard()
@@ -489,7 +496,13 @@ public partial class MainWindow : Window
         c.SpotifyVolumeChanged += SetSpotifyVolumeEnabled;
         c.VolumeSet += v => vol?.SetVolume(v);
         c.RestartSpotify += () => Task.Run(() => { SpotifyVolume.RestartSpotify(); vol?.Recheck(); });
+        c.QueueSkip += t => vol?.SkipTo(t);
+        c.UpdateRequested += RunUpdate;
+        c.SetUpdate(updater.Available?.Text, updater.Busy);
+        c.QueueMove += (t, anchor, before) => vol?.Move(t, anchor, before);
+        c.QueueRemove += t => vol?.Remove(t);
         c.SetVolumeFeature(settings.SpotifyVolume, vol?.State ?? VolumeState.Off, spotifyInstall, vol?.Volume ?? -1);
+        c.SetQueue(vol?.Previous, vol?.Next ?? []);
         // once hidden, throw the window away a bit later and hand its memory back to Windows
         c.Collapsed += () =>
         {
@@ -692,9 +705,42 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    // ===================== updates =====================
+    readonly Updater updater = new();
+    MenuItem? updateItem;
+    Separator? updateSep;
+
+    void PushUpdate()
+    {
+        var u = updater.Available;
+        card?.SetUpdate(u?.Text, updater.Busy);
+        if (updateItem != null && updateSep != null)
+        {
+            updateItem.Visibility = updateSep.Visibility = u != null ? Visibility.Visible : Visibility.Collapsed;
+            updateItem.Header = updater.Busy ? S.UpdateMenuBusy : u != null ? S.UpdateTo(u.Text) : "";
+            updateItem.IsEnabled = !updater.Busy;
+        }
+    }
+
+    async void RunUpdate()
+    {
+        if (updater.Busy || updater.Available == null) return;
+        if (!await updater.Apply())
+            MessageBox.Show(S.UpdateFailed2, "Taskbar Island", MessageBoxButton.OK, MessageBoxImage.Warning);
+        // on success the new version closes this one in a moment
+    }
+
     // ===================== menu =====================
     void BuildMenu()
     {
+        // "Update to version x" (with a dot in the accent colour), only when GitHub has a newer release
+        updateItem = new MenuItem
+        {
+            Visibility = Visibility.Collapsed, FontWeight = FontWeights.SemiBold,
+            Icon = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(accentColor) },
+        };
+        updateItem.Click += (_, _) => RunUpdate();
+        updateSep = new Separator { Visibility = Visibility.Collapsed };
         var auto = new MenuItem { Header = S.StartWithWindows, IsCheckable = true };
         auto.Click += (_, _) => Win32.SetAutostart(auto.IsChecked);
         var gameMode = new MenuItem { Header = S.GameMode, IsCheckable = true, ToolTip = S.GameModeTip };
@@ -710,8 +756,14 @@ public partial class MainWindow : Window
         var quit = new MenuItem { Header = S.Quit };
         quit.Click += (_, _) => { cts.Cancel(); Application.Current.Shutdown(); };
         var menu = new ContextMenu();
+        menu.Items.Add(updateItem); menu.Items.Add(updateSep);
         menu.Items.Add(auto); menu.Items.Add(gameMode); menu.Items.Add(gamesItem); menu.Items.Add(folder); menu.Items.Add(new Separator()); menu.Items.Add(quit);
-        menu.Opened += (_, _) => { auto.IsChecked = Win32.AutostartEnabled(); gameMode.IsChecked = settings.GameMode; };
+        menu.Opened += (_, _) =>
+        {
+            auto.IsChecked = Win32.AutostartEnabled(); gameMode.IsChecked = settings.GameMode;
+            if (updateItem.Icon is System.Windows.Shapes.Ellipse dot) dot.Fill = new SolidColorBrush(accentColor);
+            PushUpdate();
+        };
         Root.ContextMenu = menu;
     }
 }

@@ -11,6 +11,9 @@ namespace TaskbarIsland.Core;
 
 public enum SpotifyInstall { None, Desktop, Store }
 
+/// <summary>One track of Spotify's play queue (Image: https cover URL, may be empty).</summary>
+public sealed record QueueTrack(string Name, string Artist, string Image, string Uri, string Uid, int Seconds);
+
 public enum VolumeState
 {
     Off,            // switched off
@@ -37,6 +40,9 @@ public sealed class SpotifyVolume : IDisposable
     public event Action? Changed;          // state or volume changed (background thread)
     public VolumeState State { get; private set; } = VolumeState.Off;
     public double Volume { get; private set; } = -1;
+    public event Action? QueueChanged;     // up next / previous changed (background thread)
+    public QueueTrack? Previous { get; private set; }
+    public IReadOnlyList<QueueTrack> Next { get; private set; } = [];
 
     TcpListener? listener;
     NetworkStream? client;
@@ -177,6 +183,7 @@ public sealed class SpotifyVolume : IDisposable
         try { client?.Close(); } catch { }
         client = null;
         Volume = -1;
+        Previous = null; Next = [];
         Set(VolumeState.Off);
     }
 
@@ -196,6 +203,32 @@ public sealed class SpotifyVolume : IDisposable
         v = Math.Clamp(v, 0, 1);
         Volume = v;
         SendText(JsonSerializer.Serialize(new { set = Math.Round(v, 3) }));
+    }
+
+    static QueueTrack? Track(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object) return null;
+        string Str(string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        var img = Str("i");
+        if (!img.StartsWith("https://", StringComparison.Ordinal)) img = "";
+        int secs = e.TryGetProperty("d", out var d) && d.TryGetInt32(out int n) ? n : 0;
+        var uri = Str("u");
+        return uri.Length == 0 ? null : new QueueTrack(Str("n"), Str("a"), img, uri, Str("id"), secs);
+    }
+
+    /// <summary>Jumps straight to a track of the queue.</summary>
+    public void SkipTo(QueueTrack t) => SendText(JsonSerializer.Serialize(new { skip = new { u = t.Uri, id = t.Uid } }));
+
+    /// <summary>Takes a track out of the queue.</summary>
+    public void Remove(QueueTrack t) => SendText(JsonSerializer.Serialize(new { remove = new { u = t.Uri, id = t.Uid } }));
+
+    /// <summary>Moves a queued track before / after another one (drag to reorder in the card).</summary>
+    public void Move(QueueTrack t, QueueTrack anchor, bool before)
+    {
+        var a = new { u = anchor.Uri, id = anchor.Uid };
+        SendText(JsonSerializer.Serialize(before
+            ? (object)new { move = new { u = t.Uri, id = t.Uid, before = a } }
+            : new { move = new { u = t.Uri, id = t.Uid, after = a } }));
     }
 
     /// <summary>Closes and reopens the desktop Spotify so it loads the bridge.</summary>
@@ -240,6 +273,13 @@ public sealed class SpotifyVolume : IDisposable
                         Volume = Math.Clamp(vol, 0, 1);
                         Changed?.Invoke();
                     }
+                    if (doc.RootElement.TryGetProperty("q", out var q) && q.ValueKind == JsonValueKind.Object)
+                    {
+                        Previous = q.TryGetProperty("prev", out var pv) ? Track(pv) : null;
+                        Next = q.TryGetProperty("next", out var nx) && nx.ValueKind == JsonValueKind.Array
+                            ? nx.EnumerateArray().Select(Track).OfType<QueueTrack>().ToList() : [];
+                        QueueChanged?.Invoke();
+                    }
                 }
             }
             catch { }
@@ -249,6 +289,8 @@ public sealed class SpotifyVolume : IDisposable
                 {
                     client = null;
                     Volume = -1;
+                    Previous = null; Next = [];
+                    QueueChanged?.Invoke();
                     if (!ct.IsCancellationRequested) Set(VolumeState.Waiting);
                 }
             }

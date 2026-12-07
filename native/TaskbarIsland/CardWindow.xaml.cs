@@ -21,8 +21,12 @@ public partial class CardWindow : Window
     public event Action<bool>? SpotifyVolumeChanged;   // switch flipped
     public event Action<double>? VolumeSet;            // 0..1 chosen in the card
     public event Action? RestartSpotify;
+    public event Action<QueueTrack>? QueueSkip;        // a queue row was clicked
+    public event Action? UpdateRequested;              // "Update" clicked in the settings
 
     readonly SolidColorBrush accent = new(Accent.NeutralAccent);
+    readonly SolidColorBrush accentSoft = new(Soft(Accent.NeutralAccent)); // idle controls (shuffle / repeat off, gear, queue)
+    static Color Soft(Color c) => Color.FromArgb(0x8C, c.R, c.G, c.B);
     readonly Dictionary<string, Ellipse> rings = new();
     bool open, playing, gameMode = true, settingsOpen;
     double settingsHeight;
@@ -33,6 +37,7 @@ public partial class CardWindow : Window
     void OnGear(object sender, RoutedEventArgs e)
     {
         settingsOpen = !settingsOpen;
+        if (!settingsOpen) HoldOpenUntil = DateTime.Now.AddSeconds(1.5);
         var d = TimeSpan.FromMilliseconds(300);
         var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
         // the window is already tall enough: only the panel inside grows, the window never resizes
@@ -73,11 +78,19 @@ public partial class CardWindow : Window
         GameLabel.Text = S.GameMode;
         ColorLabel.Text = S.Color;
         GearButton.ToolTip = S.SettingsTip;
-        GearButton.Foreground = new SolidColorBrush(Color.FromArgb(0x80, 255, 255, 255));
+        // every control takes the chosen colour (or the album's)
+        GearButton.Foreground = accentSoft;
+        PrevButton.Foreground = NextButton.Foreground = accent;
+        ToggleButton.Background = accent;
         GameRow.ToolTip = S.GameModeTip;
         GameRow.MouseLeftButtonUp += (_, _) => { SetGameMode(!gameMode, animate: true); GameModeChanged?.Invoke(gameMode); };
 
+        UpdateDot.Fill = accent; UpdateIcon.Foreground = accent; UpdateButton.Background = accent;
+        UpdateButton.MouseLeftButtonUp += (_, _) => { if (!updateBusy) UpdateRequested?.Invoke(); };
+
         VolLabel.Text = S.SpotifyVolume;
+        VolSub.Text = S.SpotifyExtrasSub;
+        WireQueue();
         VolRow.ToolTip = S.SpotifyVolumeTip;
         VolRow.MouseLeftButtonUp += (_, _) =>
         {
@@ -111,6 +124,23 @@ public partial class CardWindow : Window
         g.MouseLeftButtonUp += (_, _) => { SetColor(key); ColorChosen?.Invoke(key); };
         rings[key] = ring;
         Swatches.Children.Add(g);
+    }
+
+    bool updateBusy;
+
+    /// <summary>A newer version exists (null = none): dot on the gear + a line with "Update" in the settings.</summary>
+    public void SetUpdate(string? version, bool busy)
+    {
+        updateBusy = busy;
+        UpdateDot.Visibility = version != null ? Visibility.Visible : Visibility.Collapsed;
+        GearButton.ToolTip = version != null ? S.UpdateDotTip : S.SettingsTip;
+        UpdateLabel.Text = version != null ? S.UpdateAvailable(version) : "";
+        UpdateButtonText.Text = busy ? S.UpdateBusy : S.UpdateNow;
+        UpdateButton.Opacity = busy ? 0.6 : 1;
+        var vis = version != null ? Visibility.Visible : Visibility.Collapsed;
+        if (UpdateRow.Visibility == vis) return;
+        UpdateRow.Visibility = vis;
+        if (settingsHeight > 0) Remeasure();
     }
 
     public void SetGameMode(bool on, bool animate = false)
@@ -178,6 +208,13 @@ public partial class CardWindow : Window
         bool resized = VolNote.Visibility != noteVis || VolumeArea.Visibility != areaVis || VolHint.Visibility != hintVis;
         VolNote.Visibility = noteVis; VolumeArea.Visibility = areaVis; VolHint.Visibility = hintVis;
         if (live) ShowVolume(volume);
+        bool wasLive = extrasLive;
+        extrasLive = on && volState == VolumeState.Connected;
+        // the queue button takes the equalizer's place while the extras are live
+        QueueButton.Visibility = extrasLive ? Visibility.Visible : Visibility.Collapsed;
+        Eq.Visibility = extrasLive ? Visibility.Collapsed : Visibility.Visible;
+        if (!extrasLive && queueOpen) { queueOpen = false; QueueHost.BeginAnimation(HeightProperty, null); QueueHost.Height = 0; QueueHost.Opacity = 0; }
+        resized |= ApplyQueueLook() | wasLive != extrasLive;
         if (resized && settingsHeight > 0) Remeasure();
     }
 
@@ -234,28 +271,364 @@ public partial class CardWindow : Window
         VolTrack.SizeChanged += (_, _) => { if (volume >= 0) ShowVolume(volume); };
     }
 
-    /// <summary>Content height changed (volume row / notice appeared): resize the window, keeping its bottom edge.</summary>
+    /// <summary>Measures the settings and queue panels and sizes the window so both fit open (transparent space
+    /// above the card clicks through), so opening either never resizes the window mid-animation.</summary>
+    void MeasurePanels()
+    {
+        SettingsContent.Measure(new Size(Card.Width - 38, double.PositiveInfinity));
+        settingsHeight = Math.Ceiling(SettingsContent.DesiredSize.Height);
+        QueueContent.Measure(new Size(Card.Width - 18, double.PositiveInfinity));
+        queueHeight = extrasLive ? Math.Ceiling(QueueContent.DesiredSize.Height) : 0;
+        Card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double closed = Card.DesiredSize.Height - SettingsPanel.Height - QueueHost.Height;
+        Height = Math.Ceiling(closed) + settingsHeight + queueHeight + 2;
+    }
+
+    /// <summary>Content height changed (volume row / notice / queue length): resize the window, keeping its bottom edge.</summary>
     void Remeasure()
     {
         double bottom = Top + Height;
-        SettingsContent.Measure(new Size(Card.Width - 38, double.PositiveInfinity));
-        settingsHeight = Math.Ceiling(SettingsContent.DesiredSize.Height);
-        Card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double closed = Card.DesiredSize.Height - SettingsPanel.Height;
-        Height = Math.Ceiling(closed) + settingsHeight + 2;
+        MeasurePanels();
         if (settingsOpen) SettingsPanel.BeginAnimation(HeightProperty, Smooth(new DoubleAnimation(settingsHeight, TimeSpan.FromMilliseconds(200))));
+        if (queueOpen) QueueHost.BeginAnimation(HeightProperty, Smooth(new DoubleAnimation(queueHeight, TimeSpan.FromMilliseconds(200)) { EasingFunction = new CubicEase() }));
         if (IsVisible && !double.IsNaN(bottom)) Top = Math.Round(bottom - Height);
     }
 
-    void OnControl(object sender, RoutedEventArgs e) => Command?.Invoke((string)((Button)sender).Tag);
+    void OnControl(object sender, RoutedEventArgs e)
+    {
+        HidePreview();
+        Command?.Invoke((string)((Button)sender).Tag);
+    }
+
+    // ---------- Spotify queue: hover preview on ⏮ / ⏭, and the "up next" list ----------
+    const double RowH = 50;              // queue row: 34px cover + 14px padding + 2px gap
+    bool extrasLive, queueOpen;
+    double queueHeight;
+    QueueTrack? prevTrack;
+    List<QueueTrack> nextTracks = [];
+    string curTitle = "", curArtist = "";
+    Brush? curCover;
+    double position;
+    string queueKey = "";
+    static readonly Dictionary<string, ImageBrush> covers = new();
+    static readonly SolidColorBrush Clear = new(Color.FromArgb(1, 0, 0, 0));
+    static readonly SolidColorBrush RowHover = new(Color.FromArgb(0x14, 255, 255, 255));
+    static readonly SolidColorBrush RowLifted = new(Color.FromArgb(0xFF, 0x26, 0x26, 0x26));
+
+    /// <summary>Spotify's previous track and what plays next (from the extras bridge).</summary>
+    public void SetQueue(QueueTrack? prev, IReadOnlyList<QueueTrack> next)
+    {
+        prevTrack = prev;
+        if (queueDragging) { pendingQueue = next.ToList(); return; } // never shuffle rows under the user's cursor
+        nextTracks = next.ToList();
+        if (ApplyQueueLook() && settingsHeight > 0) Remeasure();
+    }
+
+    void WireQueue()
+    {
+        QueueButton.ToolTip = S.QueueTip;
+        QueueButton.Background = Brushes.Transparent;
+        QueueButton.MouseEnter += (_, _) => { if (!queueOpen) QueueButton.Background = RowHover; };
+        QueueButton.MouseLeave += (_, _) => { if (!queueOpen) QueueButton.Background = Brushes.Transparent; };
+        QueueHeader.Text = S.UpNext;
+        QueueEmpty.Text = S.QueueEmpty;
+        PreviewLabel.Foreground = accent;
+        TextLook.Apply(PreviewTitle); TextLook.Apply(PreviewArtist);
+        NextButton.MouseEnter += (_, _) => ShowPreview(next: true);
+        PrevButton.MouseEnter += (_, _) => ShowPreview(next: false);
+        NextButton.MouseLeave += (_, _) => HidePreview();
+        PrevButton.MouseLeave += (_, _) => HidePreview();
+    }
+
+    /// <summary>The card stays open until then even without the cursor: closing the queue / settings shrinks the
+    /// card from under the mouse, so the user gets a moment to move back onto it.</summary>
+    public DateTime HoldOpenUntil { get; private set; }
+
+    void OnQueueButton(object sender, RoutedEventArgs e)
+    {
+        queueOpen = !queueOpen;
+        if (!queueOpen) HoldOpenUntil = DateTime.Now.AddSeconds(1.5);
+        ApplyQueueLook();
+        double bottom = Top + Height;
+        MeasurePanels();
+        if (IsVisible && !double.IsNaN(bottom)) Top = Math.Round(bottom - Height);
+        // same spring as the settings panel: the card grows upwards, the list fades in slightly after
+        var d = TimeSpan.FromMilliseconds(320);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        QueueHost.BeginAnimation(HeightProperty, Smooth(new DoubleAnimation(queueOpen ? queueHeight : 0, d) { EasingFunction = ease }));
+        QueueHost.BeginAnimation(OpacityProperty, Smooth(new DoubleAnimation(queueOpen ? 1 : 0, TimeSpan.FromMilliseconds(queueOpen ? 280 : 150))
+            { BeginTime = TimeSpan.FromMilliseconds(queueOpen ? 80 : 0) }));
+        if (queueOpen)
+        {
+            // rows slide in one after another
+            int k = 0;
+            foreach (FrameworkElement r in QueueList.Children)
+            {
+                r.BeginAnimation(OpacityProperty, Smooth(new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { BeginTime = TimeSpan.FromMilliseconds(110 + 35 * k++) }));
+            }
+        }
+    }
+
+    /// <summary>Refills the queue list when it changed; true when the card's height may have changed.</summary>
+    bool ApplyQueueLook()
+    {
+        QueueButton.Foreground = queueOpen ? accent : accentSoft;
+        QueueButton.Background = queueOpen ? new SolidColorBrush(Color.FromArgb(0x1F, 255, 255, 255)) : Brushes.Transparent;
+        // the normal ⏮ / ⏭ tooltips give way to the preview bubble while the extras are live
+        PrevButton.ToolTip = extrasLive ? null : S.Prev;
+        NextButton.ToolTip = extrasLive ? null : S.Next;
+
+        string key = string.Join("|", nextTracks.Select(t => t.Uid + t.Uri));
+        if (key == queueKey) return false;
+        int before = QueueList.Children.Count;
+        queueKey = key;
+        QueueList.Children.Clear();
+        for (int i = 0; i < nextTracks.Count; i++) QueueList.Children.Add(QueueRow(nextTracks[i], i));
+        QueueList.Height = Math.Max(0, nextTracks.Count * RowH - 2);
+        QueueEmpty.Visibility = nextTracks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        return before != QueueList.Children.Count;
+    }
+
+    FrameworkElement QueueRow(QueueTrack t, int index)
+    {
+        var thumb = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(6), Background = (Brush?)CoverOf(t) ?? new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A)) };
+        var play = new Border
+        {
+            Width = 34, Height = 34, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)), Opacity = 0,
+            Child = new Path { Data = MainWindow.PlayGeo, Fill = Brushes.White, Width = 11, Height = 11, Stretch = Stretch.Uniform, Margin = new Thickness(2, 0, 0, 0) },
+        };
+        var cover = new Grid(); cover.Children.Add(thumb); cover.Children.Add(play);
+
+        var font = (FontFamily)FindResource("SpotifyFont");
+        var name = new TextBlock { Text = t.Name, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = font };
+        var artist = new TextBlock { Text = t.Artist, FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromArgb(0x99, 255, 255, 255)), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0), FontFamily = font };
+        TextLook.Apply(name); TextLook.Apply(artist);
+        var text = new StackPanel { Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(name); text.Children.Add(artist);
+        var dur = new TextBlock { Text = t.Seconds > 0 ? Fmt(t.Seconds) : "", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(0x80, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, FontFamily = font };
+        var xIcon = new Path
+        {
+            Data = Geometry.Parse("M1,1 L9,9 M9,1 L1,9"), Width = 10, Height = 10, StrokeThickness = 1.6,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 255, 255, 255)),
+        };
+        var remove = new Border
+        {
+            Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = Clear, Cursor = Cursors.Hand,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0),
+            Child = xIcon, Visibility = Visibility.Hidden, ToolTip = S.RemoveFromQueue,
+        };
+        remove.MouseEnter += (_, _) => { remove.Background = new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255)); xIcon.Stroke = accent; };
+        remove.MouseLeave += (_, _) => { remove.Background = Clear; xIcon.Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 255, 255, 255)); };
+        remove.MouseLeftButtonDown += (_, e) => e.Handled = true; // not a drag / skip
+        remove.MouseLeftButtonUp += (_, e) => { e.Handled = true; RemoveRow(t); };
+        // the x sits just left of the duration (which stays visible), shown while the row is hovered
+        var end = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        // drag grip (six dots) after the duration: says "you can move me" without words
+        var grip = new Grid { Width = 8, Height = 13, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden, IsHitTestVisible = false };
+        var dotBrush = new SolidColorBrush(Color.FromArgb(0x8C, 255, 255, 255));
+        foreach (var (gx, gy) in new[] { (0, 0), (5, 0), (0, 5), (5, 5), (0, 10), (5, 10) })
+            grip.Children.Add(new Ellipse { Width = 3, Height = 3, Fill = dotBrush, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(gx, gy, 0, 0) });
+        end.Children.Add(remove); end.Children.Add(dur); end.Children.Add(grip);
+
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(text, 1); Grid.SetColumn(end, 2);
+        g.Children.Add(cover); g.Children.Add(text); g.Children.Add(end);
+
+        // rows sit at fixed slots (TranslateY = slot * RowH) so dragging can slide them around freely
+        var row = new Border
+        {
+            Height = RowH - 2, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(-8, 0, -8, 0), VerticalAlignment = VerticalAlignment.Top,
+            CornerRadius = new CornerRadius(12), Background = Clear, Cursor = Cursors.Hand, Child = g, Tag = t,
+            RenderTransform = new TranslateTransform(0, index * RowH),
+        };
+        void Hover(bool on)
+        {
+            row.Background = on ? RowHover : Clear; play.Opacity = on ? 1 : 0;
+            remove.Visibility = grip.Visibility = on ? Visibility.Visible : Visibility.Hidden;
+        }
+        row.MouseEnter += (_, _) => { if (!queueDragging) Hover(true); };
+        row.MouseLeave += (_, _) => { if (!queueDragging) Hover(false); };
+        row.MouseLeftButtonDown += (_, e) =>
+        {
+            queuePressed = row; queueDragging = false;
+            pressY = e.GetPosition(QueueList).Y;
+            row.CaptureMouse(); e.Handled = true;
+        };
+        row.MouseMove += (_, e) =>
+        {
+            if (queuePressed != row) return;
+            double dy = e.GetPosition(QueueList).Y - pressY;
+            if (!queueDragging)
+            {
+                if (Math.Abs(dy) < 4) return;
+                queueDragging = true; dragFrom = dragTo = QueueList.Children.IndexOf(row);
+                Panel.SetZIndex(row, 10);
+                row.Background = RowLifted; play.Opacity = 0; row.Cursor = Cursors.SizeNS;
+                remove.Visibility = Visibility.Hidden;
+                row.RenderTransform.BeginAnimation(TranslateTransform.YProperty, null);
+            }
+            DragRow(row, dy);
+        };
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (queuePressed != row) return;
+            bool wasDrag = queueDragging;
+            queuePressed = null;
+            row.ReleaseMouseCapture();
+            if (wasDrag) DropRow(row);
+            else QueueSkip?.Invoke(t);
+        };
+        row.LostMouseCapture += (_, _) =>
+        {
+            if (queuePressed != row) return; // normal release, handled above
+            queuePressed = null;
+            if (queueDragging) { dragTo = dragFrom; DropRow(row); } // capture stolen: put everything back
+        };
+        return row;
+    }
+
+    // ---------- remove a track ----------
+    public event Action<QueueTrack>? QueueRemove;
+
+    void RemoveRow(QueueTrack t)
+    {
+        int i = nextTracks.IndexOf(t);
+        if (i < 0 || queueDragging) return;
+        QueueRemove?.Invoke(t);
+        // the row fades out, the ones below slide up into its place, then the list is rebuilt
+        var row = (FrameworkElement)QueueList.Children[i];
+        row.IsHitTestVisible = false;
+        row.BeginAnimation(OpacityProperty, Smooth(new DoubleAnimation(0, TimeSpan.FromMilliseconds(140))));
+        for (int k = i + 1; k < QueueList.Children.Count; k++) SlideTo(QueueList.Children[k], (k - 1) * RowH, 200);
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            nextTracks.Remove(t);
+            queueKey = "";
+            ApplyQueueLook();
+            Remeasure();
+        };
+        timer.Start();
+    }
+
+    // ---------- drag to reorder ----------
+    public event Action<QueueTrack, QueueTrack, bool>? QueueMove; // track, anchor, true = before the anchor
+    Border? queuePressed;
+    bool queueDragging;
+    double pressY;
+    int dragFrom, dragTo;
+    List<QueueTrack>? pendingQueue;
+
+    static void SlideTo(UIElement e, double y, int ms = 140) =>
+        e.RenderTransform.BeginAnimation(TranslateTransform.YProperty, Smooth(new DoubleAnimation(y, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }));
+
+    void DragRow(Border row, double dy)
+    {
+        int n = QueueList.Children.Count;
+        double y = Math.Clamp(dragFrom * RowH + dy, 0, (n - 1) * RowH);
+        ((TranslateTransform)row.RenderTransform).Y = y;
+        int to = (int)Math.Clamp(Math.Round(y / RowH), 0, n - 1);
+        if (to == dragTo) return;
+        dragTo = to;
+        for (int k = 0; k < n; k++)
+        {
+            if (k == dragFrom) continue;
+            int slot = k;
+            if (dragFrom < k && k <= dragTo) slot = k - 1;
+            else if (dragTo <= k && k < dragFrom) slot = k + 1;
+            SlideTo(QueueList.Children[k], slot * RowH);
+        }
+    }
+
+    void DropRow(Border row)
+    {
+        int from = dragFrom, to = dragTo;
+        var anim = new DoubleAnimation(to * RowH, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        anim.Completed += (_, _) =>
+        {
+            queueDragging = false;
+            Panel.SetZIndex(row, 0);
+            row.Cursor = Cursors.Hand;
+            if (to != from && from < nextTracks.Count && to < nextTracks.Count)
+            {
+                // tell Spotify, and show the new order right away (Spotify's own update follows)
+                var t = nextTracks[from];
+                var anchor = nextTracks[to];
+                QueueMove?.Invoke(t, anchor, to < from);
+                nextTracks.RemoveAt(from);
+                nextTracks.Insert(to, t);
+            }
+            if (pendingQueue != null && to == from) nextTracks = pendingQueue;
+            pendingQueue = null;
+            queueKey = "";        // rebuild: rows land on exactly the slots they slid to
+            ApplyQueueLook();
+        };
+        row.RenderTransform.BeginAnimation(TranslateTransform.YProperty, Smooth(anim));
+    }
+
+    static ImageBrush? CoverOf(QueueTrack t)
+    {
+        if (t.Image.Length == 0) return null;
+        if (covers.TryGetValue(t.Image, out var b)) return b;
+        try
+        {
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri(t.Image);
+            bmp.DecodePixelWidth = 80;
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            b = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
+            if (covers.Count > 60) covers.Clear();
+            covers[t.Image] = b;
+            return b;
+        }
+        catch { return null; }
+    }
+
+    void ShowPreview(bool next)
+    {
+        if (!extrasLive) return;
+        string label, title, artist; Brush? cover;
+        if (next)
+        {
+            if (nextTracks.Count == 0) return;
+            var t = nextTracks[0];
+            (label, title, artist, cover) = (S.PreviewNext, t.Name, t.Artist, CoverOf(t));
+        }
+        else if (position > 3 || prevTrack == null)
+            // Spotify's ⏮ restarts the current song once it has played a few seconds
+            (label, title, artist, cover) = (S.PreviewRestart, curTitle, curArtist, curCover);
+        else
+            (label, title, artist, cover) = (S.PreviewPrev, prevTrack.Name, prevTrack.Artist, CoverOf(prevTrack));
+
+        PreviewLabel.Text = label; PreviewTitle.Text = title; PreviewArtist.Text = artist;
+        PreviewCover.Background = cover ?? new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A));
+        Preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var b = next ? NextButton : PrevButton;
+        var host = (FrameworkElement)VisualTreeHelper.GetParent(Preview);
+        var at = b.TransformToVisual(host).Transform(new Point(b.ActualWidth / 2, 0));
+        double w = Preview.DesiredSize.Width, h = Preview.DesiredSize.Height;
+        Canvas.SetLeft(Preview, Math.Round(Math.Clamp(at.X - w / 2, -8, host.ActualWidth - w + 8)));
+        Canvas.SetTop(Preview, Math.Round(at.Y - h - 4));
+        Preview.BeginAnimation(OpacityProperty, Smooth(new DoubleAnimation(1, TimeSpan.FromMilliseconds(140)) { BeginTime = TimeSpan.FromMilliseconds(120) }));
+    }
+
+    void HidePreview() => Preview.BeginAnimation(OpacityProperty, Smooth(new DoubleAnimation(0, TimeSpan.FromMilliseconds(100))));
 
     public void SetMedia(MediaInfo m, Brush? cover, Color accentColor, Color tint)
     {
+        curTitle = m.Title; curArtist = m.Artist; curCover = cover;
         Title.Text = m.Title;
         Sub.Text = m.Album.Length > 0 && m.Album != m.Title ? $"{m.Artist} · {m.Album}" : m.Artist;
         PlayPause.Data = m.Playing ? MainWindow.PauseGeo : MainWindow.PlayGeo;
         Cover.Background = cover ?? new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x22));
         accent.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(accentColor, TimeSpan.FromMilliseconds(500)));
+        accentSoft.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Soft(accentColor), TimeSpan.FromMilliseconds(500)));
         TintStop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(tint, TimeSpan.FromMilliseconds(500)));
         if (m.Playing != playing) { playing = m.Playing; if (open) Animate(); }
 
@@ -274,12 +647,13 @@ public partial class CardWindow : Window
 
     void SetToggleLook(Button b, Ellipse dot, bool on)
     {
-        b.Foreground = on ? accent : new SolidColorBrush(Color.FromArgb(0xB3, 255, 255, 255));
+        b.Foreground = on ? accent : accentSoft;
         dot.Visibility = on ? Visibility.Visible : Visibility.Hidden;
     }
 
     public void SetProgress(double pos, double dur)
     {
+        position = pos;
         if (seeking) return; // the user is dragging: don't fight them
         ShowProgress(dur > 0 ? Math.Clamp(pos / dur, 0, 1) : 0, pos, dur);
     }
@@ -331,7 +705,7 @@ public partial class CardWindow : Window
     }
 
     /// <summary>True while the user drags the seek bar (keeps the card open even if the cursor leaves it).</summary>
-    public bool IsSeeking => seeking || volDragging;
+    public bool IsSeeking => seeking || volDragging || queuePressed != null;
 
     static string Fmt(double s) { var t = TimeSpan.FromSeconds(Math.Max(0, s)); return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : $"{(int)t.TotalMinutes}:{t.Seconds:00}"; }
 
@@ -340,11 +714,8 @@ public partial class CardWindow : Window
     {
         if (Height is double.NaN || settingsHeight == 0)
         {
-            // size the window once for "settings open": card (closed) + settings panel + 10px margins
-            SettingsContent.Measure(new Size(Card.Width - 38, double.PositiveInfinity));
-            settingsHeight = Math.Ceiling(SettingsContent.DesiredSize.Height);
-            Card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Height = Math.Ceiling(Card.DesiredSize.Height) + settingsHeight + 2;
+            // size the window once for "settings and queue open": card (closed) + both panels + 10px margins
+            MeasurePanels();
         }
         if (!IsVisible) Show();
         UpdateLayout();
